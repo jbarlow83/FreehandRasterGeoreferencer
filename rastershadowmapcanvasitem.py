@@ -107,8 +107,18 @@ class RasterShadowMapCanvasItem(QgsMapCanvasItem):
     def drawRaster(self, painter):
         mapUPerPixel = self.canvas.mapUnitsPerPixel()
 
-        scaleX = self.layer.xScale * self.fxscale / mapUPerPixel
-        scaleY = self.layer.yScale * self.fyscale / mapUPerPixel
+        scaleX_on_canvas = self.layer.xScale * self.fxscale / mapUPerPixel
+
+        # Determine the effective yScale for the painter to handle flips,
+        # mirroring the logic in FreehandRasterGeoreferencerLayer.drawRaster
+        effective_yScale_base = self.layer.yScale * self.fyscale
+        if hasattr(self.layer, 'gdal_transform_determinant_sign') and \
+           self.layer.gdal_transform_determinant_sign > 0:
+            # GDAL transform has no flip (det > 0).
+            # Plugin's drawImage introduces 1 flip. We need another.
+            effective_yScale_base = -effective_yScale_base
+
+        scaleY_on_canvas = effective_yScale_base / mapUPerPixel
 
         rect = QRectF(
             QPointF(-self.layer.image.width() / 2.0, -self.layer.image.height() / 2.0),
@@ -123,7 +133,7 @@ class RasterShadowMapCanvasItem(QgsMapCanvasItem):
         # item rectangle so no update
         painter.translate(targetRect.center())
         painter.rotate(self.layer.rotation + self.drotation)
-        painter.scale(scaleX, scaleY)
+        painter.scale(scaleX_on_canvas, scaleY_on_canvas)
         painter.drawImage(rect, self.layer.image)
 
     def prepareStyle(self, painter):

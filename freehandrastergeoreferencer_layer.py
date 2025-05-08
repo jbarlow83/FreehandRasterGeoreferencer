@@ -83,6 +83,7 @@ class FreehandRasterGeoreferencerLayer(QgsPluginLayer):
         self.error = False
         self.initializing = False
         self.initialized = False
+        self.gdal_transform_determinant_sign = 0.0  # Default: unknown or no GDAL georef loaded
         self.initializeLayer(screenExtent)
         self._extent = None
 
@@ -329,6 +330,13 @@ class FreehandRasterGeoreferencerLayer(QgsPluginLayer):
         # keep yScale positive
         self.setScale(sx, sy)
         self.commitTransformParameters()
+
+        # Store determinant sign for rendering adjustments
+        det = georef[1] * georef[5] - georef[2] * georef[4]
+        if det != 0:
+            self.gdal_transform_determinant_sign = math.copysign(1.0, det)
+        else:
+            self.gdal_transform_determinant_sign = 0.0 # Or handle as degenerate
 
         crs_wkt = dataset.GetProjection()
         message_shown = False
@@ -604,19 +612,28 @@ class FreehandRasterGeoreferencerLayer(QgsPluginLayer):
 
         self.map2pixel = renderContext.mapToPixel()
 
-        scaleX = self.xScale / self.map2pixel.mapUnitsPerPixel()
-        scaleY = self.yScale / self.map2pixel.mapUnitsPerPixel()
+        scaleX_on_canvas = self.xScale / self.map2pixel.mapUnitsPerPixel()
+
+        # Determine the effective yScale for the painter to handle flips
+        effective_yScale_for_painter = self.yScale
+        if self.gdal_transform_determinant_sign > 0:
+            # GDAL transform has no flip (det > 0).
+            # Plugin's drawImage introduces 1 flip.
+            # We need to apply an additional flip via painter.scale()
+            # to make it 2 flips (i.e., correct orientation).
+            effective_yScale_for_painter = -self.yScale
+
+        scaleY_on_canvas = effective_yScale_for_painter / self.map2pixel.mapUnitsPerPixel()
 
         rect = QRectF(
             QPointF(-self.image.width() / 2.0, -self.image.height() / 2.0),
             QPointF(self.image.width() / 2.0, self.image.height() / 2.0),
         )
         mapCenter = self.map2pixel.transform(self.center)
-
         # draw the image on the map canvas
         painter.translate(QPointF(mapCenter.x(), mapCenter.y()))
         painter.rotate(self.rotation)
-        painter.scale(scaleX, scaleY)
+        painter.scale(scaleX_on_canvas, scaleY_on_canvas)
         painter.drawImage(rect, self.image)
 
         painter.setOpacity(1.0)
@@ -647,6 +664,10 @@ class FreehandRasterGeoreferencerLayer(QgsPluginLayer):
         self.setBlendModeByName(
             self.customProperty("blendMode", LayerDefaultSettings.BLEND_MODE)
         )
+        # Note: gdal_transform_determinant_sign is not saved in XML.
+        # It will be re-calculated if initializeExistingGeoreferencing is called
+        # during initializeLayer() on project load.
+        # If parameters were set manually, gdal_transform_determinant_sign remains 0.0 (default).
         return True
 
     def writeXml(self, node, doc, context):
