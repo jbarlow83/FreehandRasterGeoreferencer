@@ -32,11 +32,23 @@ class ExportGeorefRasterCommand(object):
         # in world file
         img = layer.image
 
+        # Determine effective Y scale for world file based on original GDAL transform's parity
+        # layer.yScale is always a positive magnitude.
+        yScaleSigned = layer.yScale
+        if hasattr(layer, 'gdal_transform_determinant_sign') and \
+           layer.gdal_transform_determinant_sign > 0:
+            # Original GDAL geotransform had no flip (positive determinant).
+            # The rendering also shows no net flip.
+            # The world file should reflect this "no flip" state.
+            # To achieve "no flip" (E parameter > 0 for 0 rotation),
+            # we make yScaleSigned negative here,
+            yScaleSigned = -layer.yScale
+
         a = layer.xScale * math.cos(radRotation)
         # sin instead of -sin because angle in CW
-        b = -layer.yScale * math.sin(radRotation)
+        b = -yScaleSigned * math.sin(radRotation)
         d = layer.xScale * -math.sin(radRotation)
-        e = -layer.yScale * math.cos(radRotation)
+        e = -yScaleSigned * math.cos(radRotation)
         c = layer.center.x() - (
             a * (originalWidth - 1) / 2 + b * (originalHeight - 1) / 2
         )
